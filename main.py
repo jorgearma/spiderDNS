@@ -15,6 +15,8 @@ from output.console import (
     print_module_results,
     print_results_table,
     print_summary,
+    print_cdn_info,
+    print_origin_leaks,
 )
 from output.exporter import export_json, export_csv
 
@@ -28,6 +30,8 @@ from modules.passive.hackertarget import HackerTargetModule
 from modules.passive.wayback     import WaybackModule
 from modules.active.bruteforce   import BruteforceModule
 from modules.active.verify       import VerifyModule
+from modules.active.cdn_detect   import CDNDetectModule
+from modules.active.dns_records  import DnsRecordsModule
 from modules.search.google_dorks import GoogleDorksModule
 from modules.search.bing_dorks   import BingDorksModule
 from modules.search.github_search import GitHubSearchModule
@@ -43,6 +47,8 @@ ALL_MODULES = [
     HackerTargetModule(),
     WaybackModule(),
     BruteforceModule(),
+    CDNDetectModule(),
+    DnsRecordsModule(),
     GoogleDorksModule(),
     BingDorksModule(),
     GitHubSearchModule(),
@@ -183,11 +189,14 @@ async def _run(target_str, only, skip, no_active, no_search, strict, verify, out
         for r in verify_results:
             key = r.host.lower()
             if key in merged:
-                merged[key]["metadata"] = r.metadata
+                merged[key]["metadata"].update(r.metadata)
                 if r.ips:
                     merged[key]["ips"].update(r.ips)
 
     print_results_table(merged)
+    print_cdn_info(merged, target_str)
+    if not target.is_ip:
+        print_origin_leaks(merged, target_str, target.apex_domain)
     print_summary(merged, errors, elapsed)
 
     if out_json:
