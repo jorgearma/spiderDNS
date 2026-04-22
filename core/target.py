@@ -1,10 +1,17 @@
 import ipaddress
+import re
 
 
 class Target:
     def __init__(self, value: str):
-        self.raw = value.strip().lower()
+        self.raw = self._normalize(value.strip().lower())
         self._is_ip = self._detect_ip()
+
+    def _normalize(self, value: str) -> str:
+        value = re.sub(r'^https?://', '', value)
+        value = value.split('/')[0]
+        value = re.sub(r'^www\.', '', value)
+        return value
 
     def _detect_ip(self) -> bool:
         try:

@@ -59,6 +59,7 @@ class BruteforceModule(BaseModule):
     @staticmethod
     async def _detect_wildcard(resolver, target: Target) -> set[str]:
         """
+        
         Resuelve dos subdominios aleatorios imposibles.
         Si ambos resuelven a las mismas IPs → hay wildcard → devuelve ese conjunto de IPs.
         Dos pruebas eliminan la posibilidad de coincidencia accidental.

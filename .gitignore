@@ -1,10 +1,21 @@
+# secrets
 .env
-__pycache__/
+
+# python cache
+**/__pycache__/
 *.pyc
 *.pyo
+
+# virtual envs
 .venv/
 venv/
-output/
-*.json
-*.csv
+
+# generated output files (JSON/CSV exports)
+output/*.json
+output/*.csv
+
+# wordlists (large files, local only)
 wordlists/*.txt
+
+# tool artifacts
+.codex

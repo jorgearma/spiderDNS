@@ -36,7 +36,8 @@ from modules.search.google_dorks import GoogleDorksModule
 from modules.search.bing_dorks   import BingDorksModule
 from modules.search.github_search import GitHubSearchModule
 
-_verify_module = VerifyModule()
+_verify_module    = VerifyModule()
+_bruteforce_module = BruteforceModule()
 
 ALL_MODULES = [
     VirusTotalModule(),
@@ -46,7 +47,6 @@ ALL_MODULES = [
     URLScanModule(),
     HackerTargetModule(),
     WaybackModule(),
-    BruteforceModule(),
     CDNDetectModule(),
     DnsRecordsModule(),
     GoogleDorksModule(),
@@ -87,17 +87,19 @@ def _select_modules(
 @click.argument("target")
 @click.option("--only",      "-o", multiple=True, metavar="MODULE", help="Run only these modules (repeatable).")
 @click.option("--skip",      "-s", multiple=True, metavar="MODULE", help="Skip these modules (repeatable).")
-@click.option("--no-active", is_flag=True, help="Disable active modules (bruteforce).")
-@click.option("--no-search", is_flag=True, help="Disable search modules (Google/Bing/GitHub).")
-@click.option("--strict", is_flag=True, help="Filtrar resultados: solo subdominios del target (elimina ruido de IPs compartidas).")
-@click.option("--verify", is_flag=True, help="Verificar hosts activos (DNS + HTTP probe) tras el recon.")
+@click.option("--no-active",  is_flag=True, help="Disable active modules (cdn-detect, dns-records).")
+@click.option("--no-search",  is_flag=True, help="Disable search modules (Google/Bing/GitHub).")
+@click.option("--strict/--no-strict", default=True, show_default=True, help="Solo subdominios del target (elimina ruido de IPs compartidas).")
+@click.option("--verify/--no-verify", default=True, show_default=True, help="Verificar hosts activos (DNS + HTTP probe) tras el recon.")
+@click.option("--bruteforce", is_flag=True, help="Activar DNS bruteforce (wordlist, lento — desactivado por defecto).")
+@click.option("--show-dead",  is_flag=True, help="Mostrar hosts muertos en la tabla (por defecto se ocultan).")
 @click.option("--json",  "out_json", is_flag=True, help="Export results as JSON.")
 @click.option("--csv",   "out_csv",  is_flag=True, help="Export results as CSV.")
-@click.option("--out-dir",   default="output", show_default=True, help="Directory for exported files.")
+@click.option("--out-dir",    default="output", show_default=True, help="Directory for exported files.")
 @click.option("--list-modules", is_flag=True, is_eager=True, expose_value=False,
               callback=lambda ctx, _, v: _print_modules(ctx) if v else None,
               help="List available modules and exit.")
-def cli(target, only, skip, no_active, no_search, strict, verify, out_json, out_csv, out_dir):
+def cli(target, only, skip, no_active, no_search, strict, verify, bruteforce, show_dead, out_json, out_csv, out_dir):
     """
     DNS & subdomain reconnaissance for DOMAIN or IP.
 
@@ -105,11 +107,11 @@ def cli(target, only, skip, no_active, no_search, strict, verify, out_json, out_
     Examples:
       python main.py example.com
       python main.py 1.2.3.4
-      python main.py example.com --no-active --json
+      python main.py example.com --no-verify --json
       python main.py example.com --only virustotal --only crt.sh
-      python main.py example.com --verify
+      python main.py example.com --bruteforce
     """
-    asyncio.run(_run(target, only, skip, no_active, no_search, strict, verify, out_json, out_csv, out_dir))
+    asyncio.run(_run(target, only, skip, no_active, no_search, strict, verify, bruteforce, show_dead, out_json, out_csv, out_dir))
 
 
 def _print_modules(ctx):
@@ -126,12 +128,14 @@ def _print_modules(ctx):
     ctx.exit()
 
 
-async def _run(target_str, only, skip, no_active, no_search, strict, verify, out_json, out_csv, out_dir):
+async def _run(target_str, only, skip, no_active, no_search, strict, verify, bruteforce, show_dead, out_json, out_csv, out_dir):
     target  = Target(target_str)
     modules = _select_modules(only, skip, no_active, no_search)
+    if bruteforce and _bruteforce_module.supports_target(target):
+        modules = modules + [_bruteforce_module]
     modules = [m for m in modules if m.supports_target(target)]
 
-    print_banner(target_str)
+    print_banner(target.value)
 
     if not modules:
         console.print("[bold red]No modules available for this target.[/bold red]")
@@ -174,6 +178,7 @@ async def _run(target_str, only, skip, no_active, no_search, strict, verify, out
     elapsed = time.monotonic() - start
     merged  = ReconEngine.deduplicate(all_results)
 
+    console.print()
     if strict and not target.is_ip:
         before = len(merged)
         merged = ReconEngine.filter_by_apex(merged, target.apex_domain)
@@ -193,18 +198,18 @@ async def _run(target_str, only, skip, no_active, no_search, strict, verify, out
                 if r.ips:
                     merged[key]["ips"].update(r.ips)
 
-    print_results_table(merged)
-    print_cdn_info(merged, target_str)
+    print_results_table(merged, show_dead=show_dead)
+    print_cdn_info(merged, target.value)
     if not target.is_ip:
-        print_origin_leaks(merged, target_str, target.apex_domain)
+        print_origin_leaks(merged, target.value, target.apex_domain)
     print_summary(merged, errors, elapsed)
 
     if out_json:
-        path = export_json(merged, target_str.replace("/", "_"), out_dir)
+        path = export_json(merged, target.value.replace("/", "_"), out_dir)
         console.print(f"[dim]JSON →[/dim] [cyan]{path}[/cyan]")
 
     if out_csv:
-        path = export_csv(merged, target_str.replace("/", "_"), out_dir)
+        path = export_csv(merged, target.value.replace("/", "_"), out_dir)
         console.print(f"[dim]CSV  →[/dim] [cyan]{path}[/cyan]")
 
 

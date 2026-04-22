@@ -1,309 +1,204 @@
-# dns-recon
+# spiderDNS
 
-Herramienta modular de reconocimiento DNS y descubrimiento de subdominios para dominios e IPs.
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white" />
+  <img src="https://img.shields.io/badge/Async-asyncio%20%2B%20httpx-green" />
+  <img src="https://img.shields.io/badge/Modules-12-orange" />
+  <img src="https://img.shields.io/badge/Output-JSON%20%7C%20CSV%20%7C%20Console-purple" />
+  <img src="https://img.shields.io/badge/License-MIT-lightgrey" />
+</p>
 
-`dns-recon` combina fuentes **pasivas**, módulos **activos** y módulos de **search intelligence** para generar un inventario unificado de hosts, IPs, tipos de registro y metadatos útiles para security assessments y surface mapping.
+> Modular DNS recon & subdomain discovery framework — passive OSINT, active bruteforce, CDN detection and origin IP leak analysis. Built for security assessments and attack surface mapping.
 
-## Tabla de contenidos
+---
 
-1. [Características](#características)
-2. [Arquitectura](#arquitectura)
-3. [Requisitos](#requisitos)
-4. [Instalación rápida](#instalación-rápida)
-5. [Configuración](#configuración)
-6. [Uso de CLI](#uso-de-cli)
-7. [Catálogo de módulos](#catálogo-de-módulos)
-8. [Flujo de ejecución](#flujo-de-ejecución)
-9. [Formato de salida](#formato-de-salida)
-10. [Rendimiento y tuning](#rendimiento-y-tuning)
-11. [Extender con nuevos módulos](#extender-con-nuevos-módulos)
-12. [Limitaciones conocidas](#limitaciones-conocidas)
-13. [Seguridad y uso responsable](#seguridad-y-uso-responsable)
+## What it does
 
-## Características
+**spiderDNS** chains together passive, active and search-intelligence modules to produce a unified host inventory with IPs, record types, CDN detection and metadata — all in a single async pipeline.
 
-- Ejecución asíncrona y concurrente de módulos.
-- Soporte para targets tipo **dominio** e **IP** (según capacidades de cada módulo).
-- Detección de wildcard DNS en bruteforce para reducir falsos positivos.
-- Enriquecimiento opcional con verificación de disponibilidad (`--verify`).
-- Detección de CDN/proxy por:
-  - rangos IP conocidos,
-  - cadena CNAME,
-  - fingerprints HTTP headers,
-  - lookup ASN.
-- Detección de posibles candidatos a fuga de IP de origen (origin leak candidates).
-- Filtro estricto por apex domain (`--strict`).
-- Exportación a JSON y CSV.
-- Interfaz de consola con progreso por módulo y resumen final.
+```
+python main.py panchibot.es --verify --strict --json --csv
+```
 
-## Arquitectura
+---
 
-```text
-dns-recon/
-├── main.py                  # CLI, orquestación y pipeline
+## Screenshots
+
+### Full run against a real domain — all 12 modules, strict mode + verify
+
+![Full run panchibot.es](screenshots/Screenshot%20from%202026-04-22%2001-52-38.png)
+
+3 live hosts found in **30 seconds** across VirusTotal, URLScan, CDN Detect, DNS Records and GitHub Search. Direct origin server identified (nginx/1.29.7 on Contabo AS51167).
+
+---
+
+### IP-based recon — reverse lookup + live host verification
+
+![IP recon 161.97.186.255](screenshots/Screenshot%20from%202026-04-22%2001-31-16.png)
+
+Target: `161.97.186.255`. Cross-referenced across VirusTotal, AlienVault OTX and URLScan to map all hostnames sharing the IP, then HTTP-verified each one.
+
+---
+
+### CDN bypass — proxy detection + Origin IP Leak Candidates
+
+![CDN detection](screenshots/Screenshot%20from%202026-04-22%2001-45-36.png)
+
+Detected intermediate proxy (Cloudflare), extracted CNAME chain, HTTP fingerprint headers and ASN ranges. Surfaced a list of **Origin IP Leak Candidates** from known IP ranges that fall outside the CDN's published ASNs.
+
+---
+
+## Try it yourself — free targets
+
+> The domains and IPs shown in the screenshots are **my own infrastructure** (VPS + domains I own). Feel free to run the tool against them to see real output — no auth needed, no terms violated.
+
+| Target | Type | What you'll see |
+|---|---|---|
+| `panchibot.es` | Domain | Subdomain enum, CDN detect, DNS records, GitHub mentions |
+| `jorgearmandoescobar.com` | Domain | Cross-source passive recon, live verification |
+| `161.97.186.255` | IP | Reverse host mapping, origin identification |
+
+---
+
+## Features
+
+| | |
+|---|---|
+| Async pipeline | All modules run concurrently via `asyncio.gather` |
+| CDN / Proxy detection | IP ranges, CNAME chain, HTTP headers, ASN lookup |
+| Origin IP leak analysis | Flags hosts likely bypassing CDN |
+| Wildcard DNS detection | Two UUID probes before bruteforce to eliminate false positives |
+| Deduplication + merge | Results merged by host across all sources |
+| Flexible targeting | Domains and IPs — each module declares what it supports |
+| Structured output | Console (Rich), JSON, CSV |
+
+---
+
+## Architecture
+
+```
+spiderDNS/
+├── main.py                  # CLI + async orchestration
 ├── core/
-│   ├── base_module.py       # contrato BaseModule
-│   ├── result.py            # modelo ReconResult
-│   ├── target.py            # parsing de target (dominio/IP)
-│   └── engine.py            # utilidades de merge y filtrado
+│   ├── base_module.py       # BaseModule ABC
+│   ├── result.py            # ReconResult dataclass
+│   ├── target.py            # Target parser (domain / IP)
+│   └── engine.py            # Merge + dedup utilities
 ├── config/
-│   └── settings.py          # carga de variables de entorno
+│   └── settings.py          # .env loader (singleton)
 ├── modules/
-│   ├── passive/             # fuentes OSINT pasivas
-│   ├── active/              # DNS/HTTP activos
-│   └── search/              # buscadores y code search
+│   ├── passive/             # OSINT APIs (no traffic to target)
+│   ├── active/              # DNS bruteforce, CDN detect, verify
+│   └── search/              # Google CSE, Bing, GitHub
 └── output/
-    ├── console.py           # renderizado Rich en terminal
-    └── exporter.py          # exportación JSON/CSV
+    ├── console.py           # Rich terminal render
+    └── exporter.py          # JSON / CSV export
 ```
 
-### Modelo de datos
+Every module returns `list[ReconResult]` — the engine merges results by `host` (case-insensitive), collapsing `sources`, `ips`, `record_types` and `metadata` into sets.
 
-Todos los módulos devuelven una lista de `ReconResult` con:
+---
 
-- `host`
-- `source`
-- `ips`
-- `record_type`
-- `metadata`
-- `found_at`
+## Module catalog
 
-Luego se hace deduplicación por host (`case-insensitive`) y merge de:
+### Passive (no traffic to target)
+- `VirusTotal` — subdomain + resolution history (domain + IP)
+- `crt.sh` — Certificate Transparency logs
+- `Censys` — internet-wide scan data (domain + IP)
+- `AlienVault OTX` — threat intel (domain + IP)
+- `URLScan.io` — passive crawl data (domain + IP)
+- `HackerTarget` — DNS dataset API
+- `Wayback Machine` — historical URL extraction
 
-- fuentes (`sources`)
-- IPs (`ips`)
-- tipos de registro (`record_types`)
-- metadatos (`metadata`)
+### Active (generates traffic)
+- `DNS Bruteforce` — async wordlist-based subdomain enumeration with wildcard detection
+- `CDN Detect` — CDN/proxy identification + origin leak analysis
+- `DNS Records` — A, AAAA, MX, NS, TXT, CNAME, SOA
+- `Verify` — HTTP/HTTPS probe with status check (optional flag)
 
-## Requisitos
+### Search intelligence
+- `Google Dorks` — Google Custom Search API
+- `Bing Dorks` — Bing Search API
+- `GitHub Search` — code search for domain mentions
 
-- Python `>= 3.10` (se usan type hints con operador `|`).
-- Acceso a red saliente para consultas DNS/HTTP.
-- API keys opcionales para módulos premium o con cuota.
+---
 
-Dependencias principales:
-
-- `httpx`
-- `aiohttp`
-- `dnspython`
-- `click`
-- `rich`
-- `python-dotenv`
-
-## Instalación rápida
+## Quick start
 
 ```bash
-git clone <tu-repo>
-cd dns-recon
+git clone https://github.com/jorgearma/spiderDNS
+cd spiderDNS
 
-python3 -m venv .venv
-source .venv/bin/activate
-
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+cp .env.example .env          # all API keys are optional
 ```
 
-Después, edita `.env` según los módulos que quieras usar.
-
-## Configuración
-
-Variables disponibles en `.env`:
-
-| Variable | Requerida | Módulo(s) | Descripción |
-|---|---|---|---|
-| `VIRUSTOTAL_API_KEY` | Opcional | VirusTotal | API key para subdomains/resolutions |
-| `CENSYS_API_ID` | Opcional | Censys | Credencial Censys |
-| `CENSYS_API_SECRET` | Opcional | Censys | Credencial Censys |
-| `ALIENVAULT_API_KEY` | Opcional | AlienVault OTX | Mejora acceso/rate limit |
-| `URLSCAN_API_KEY` | Opcional | URLScan.io | API key URLScan |
-| `GOOGLE_API_KEY` | Opcional | Google Dorks | API key de Google Custom Search |
-| `GOOGLE_CX` | Opcional | Google Dorks | Search Engine ID (CX) |
-| `BING_API_KEY` | Opcional | Bing Dorks | API key Bing Search |
-| `GITHUB_TOKEN` | Opcional | GitHub Search | Token para elevar cuota de requests |
-| `WORDLIST_PATH` | Recomendado | DNS Bruteforce | Ruta a wordlist |
-| `BRUTEFORCE_CONCURRENCY` | Recomendado | DNS Bruteforce | Concurrencia de consultas DNS |
-| `DNS_TIMEOUT` | Recomendado | Active modules | Timeout DNS por consulta |
-| `DNS_RESOLVERS` | Recomendado | Active modules | Resolvers separados por coma |
-
-Ejemplo:
-
-```env
-WORDLIST_PATH=wordlists/subdomains.txt
-BRUTEFORCE_CONCURRENCY=50
-DNS_TIMEOUT=3.0
-DNS_RESOLVERS=8.8.8.8,1.1.1.1,9.9.9.9
-```
-
-## Uso de CLI
+### Basic usage
 
 ```bash
-python main.py [OPCIONES] TARGET
-```
+# Passive only, no API keys needed
+python main.py panchibot.es --no-active --no-search
 
-### Opciones
+# Full run with live verification and export
+python main.py panchibot.es --verify --strict --json --csv
 
-- `--only, -o MODULE` Ejecuta solo módulos concretos (repetible).
-- `--skip, -s MODULE` Excluye módulos concretos (repetible).
-- `--no-active` Desactiva módulos activos.
-- `--no-search` Desactiva módulos de buscadores/code search.
-- `--strict` Mantiene solo hosts dentro del apex del target.
-- `--verify` Verifica DNS + probe HTTP/HTTPS de cada host resultado.
-- `--json` Exporta JSON.
-- `--csv` Exporta CSV.
-- `--out-dir` Directorio de exportación (default: `output`).
-- `--list-modules` Lista módulos disponibles y termina.
+# Target an IP directly
+python main.py 161.97.186.255 --verify
 
-### Ejemplos
+# Run specific modules only
+python main.py panchibot.es --only "VirusTotal" --only "crt.sh"
 
-```bash
-# Recon básico sobre dominio
-python main.py example.com
-
-# Recon básico sobre IP
-python main.py 1.1.1.1
-
-# Solo pasivo y exportación JSON
-python main.py example.com --no-active --json
-
-# Ejecutar módulos concretos
-python main.py example.com --only "VirusTotal" --only "crt.sh"
-
-# Recon completo + verify + strict + export doble
-python main.py example.com --verify --strict --json --csv
-
-# Ver catálogo de módulos
+# See all available modules
 python main.py --list-modules
 ```
 
-## Catálogo de módulos
+---
 
-### Passive
+## Configuration
 
-- `VirusTotal` (dominio + IP)
-- `crt.sh` (dominio)
-- `Censys` (dominio + IP)
-- `AlienVault OTX` (dominio + IP)
-- `URLScan.io` (dominio + IP)
-- `HackerTarget` (dominio)
-- `Wayback Machine` (dominio)
+All API keys are **optional** — modules skip gracefully if the key is missing. You can run the full passive pipeline without any key.
 
-### Active
+| Variable | Module | Notes |
+|---|---|---|
+| `VIRUSTOTAL_API_KEY` | VirusTotal | Free tier available |
+| `CENSYS_API_ID` / `CENSYS_API_SECRET` | Censys | Free researcher account |
+| `ALIENVAULT_API_KEY` | AlienVault OTX | Free |
+| `URLSCAN_API_KEY` | URLScan.io | Free |
+| `GOOGLE_API_KEY` + `GOOGLE_CX` | Google Dorks | Google CSE (100 req/day free) |
+| `BING_API_KEY` | Bing Dorks | Azure free tier |
+| `GITHUB_TOKEN` | GitHub Search | Increases rate limit |
+| `WORDLIST_PATH` | DNS Bruteforce | Path to local wordlist |
+| `BRUTEFORCE_CONCURRENCY` | DNS Bruteforce | Default: 50 |
+| `DNS_RESOLVERS` | Active modules | Comma-separated, e.g. `8.8.8.8,1.1.1.1` |
 
-- `DNS Bruteforce` (dominio)
-- `CDN Detect` (dominio + IP)
-- `DNS Records` (dominio)
-- `Verify` (se ejecuta como fase opcional cuando se usa `--verify`)
+---
 
-### Search
-
-- `Google Dorks` (dominio)
-- `Bing Dorks` (dominio)
-- `GitHub Search` (dominio)
-
-## Flujo de ejecución
-
-1. Parseo y normalización del `TARGET` (`core.target.Target`).
-2. Selección de módulos por flags CLI (`--only`, `--skip`, `--no-active`, `--no-search`).
-3. Filtrado por compatibilidad (`supports_domains`, `supports_ips`).
-4. Ejecución concurrente de módulos con barra de progreso.
-5. Recolección de errores por módulo sin abortar el pipeline completo.
-6. Deduplicación y merge de resultados.
-7. Aplicación opcional de filtro `--strict`.
-8. Verificación opcional (`--verify`) y enriquecimiento de metadatos.
-9. Render en consola (tabla, bloque CDN/proxy, origin leak candidates).
-10. Export opcional a JSON/CSV.
-
-## Formato de salida
-
-### Consola
-
-- Tabla principal con `HOST`, `IP` y `STATUS` (si `--verify`).
-- Sección `CDN / Proxy` con proveedores, métodos de detección, cadena CNAME, headers y ASN.
-- Sección `Origin IP Leak Candidates` cuando hay indicios.
-- Resumen final: total de hosts, tiempo, cantidad de errores por módulos.
-
-### JSON
-
-Archivo: `output/<target>_<timestamp>.json`
-
-Estructura:
-
-```json
-{
-  "target": "example.com",
-  "generated": "2026-04-19T20:00:00.000000",
-  "hosts": [
-    {
-      "host": "api.example.com",
-      "sources": ["crt.sh", "DNS Bruteforce"],
-      "ips": ["203.0.113.10"],
-      "record_types": ["A", "CT"],
-      "metadata": {}
-    }
-  ]
-}
-```
-
-### CSV
-
-Archivo: `output/<target>_<timestamp>.csv`
-
-Columnas:
-
-- `host`
-- `sources` (separado por `|`)
-- `ips` (separado por `|`)
-- `record_types` (separado por `|`)
-
-## Rendimiento y tuning
-
-- Ajusta `BRUTEFORCE_CONCURRENCY` según capacidad de red y del resolver.
-- Ajusta `DNS_TIMEOUT` para redes lentas/inestables.
-- Configura `DNS_RESOLVERS` propios para mayor estabilidad.
-- Ten en cuenta límites de rate en APIs externas (VirusTotal, GitHub, etc.).
-
-## Extender con nuevos módulos
-
-1. Crea un archivo en la categoría adecuada (`modules/passive|active|search/`).
-2. Hereda de `BaseModule`.
-3. Define:
-   - `name`
-   - `description`
-   - `category`
-   - `supports_domains` / `supports_ips`
-4. Implementa `async def run(self, target: Target) -> list[ReconResult]`.
-5. Registra la instancia en `ALL_MODULES` en `main.py`.
-
-Plantilla mínima:
+## Adding a new module
 
 ```python
 from core.base_module import BaseModule
 from core.target import Target
 from core.result import ReconResult
 
-
 class MyModule(BaseModule):
     name = "My Module"
-    description = "Describe what this module does"
-    category = "passive"
+    description = "What this does"
+    category = "passive"          # passive | active | search
     supports_domains = True
     supports_ips = False
 
     async def run(self, target: Target) -> list[ReconResult]:
-        return [ReconResult(host=target.value, source=self.name)]
+        # fetch data, return results
+        return [ReconResult(host="sub.example.com", source=self.name)]
 ```
 
-## Limitaciones conocidas
+Register the instance in `ALL_MODULES` inside `main.py` — done.
 
-- El cálculo de apex domain es simple (últimos dos labels); en TLDs multinivel (`co.uk`, etc.) puede no ser perfecto.
-- Algunos filtros de host usan matching por inclusión de string, lo que puede introducir ruido en ciertos casos.
-- `wordlists/*.txt` está ignorado por git: la wordlist debe gestionarse localmente.
-- `Verify` y `CDN Detect` hacen probes HTTP con validación TLS deshabilitada para maximizar compatibilidad de fingerprinting.
+---
 
-## Seguridad y uso responsable
+## Responsible use
 
-- Usa esta herramienta solo sobre activos con autorización explícita.
-- Los módulos activos generan tráfico real (consultas DNS y peticiones HTTP).
-- Respeta términos de servicio y límites de APIs de terceros.
-- Evita escanear objetivos fuera de alcance legal o contractual.
-
+- Run only against assets you own or have explicit written permission to test.
+- Active modules (`DNS Bruteforce`, `Verify`, `CDN Detect`) generate real DNS queries and HTTP requests.
+- Respect third-party API rate limits and terms of service.
